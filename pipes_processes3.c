@@ -1,5 +1,8 @@
+/*pipes_processes3.c*/
+
 #include <stdio.h>
 #include <unistd.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -14,7 +17,12 @@
 
 int main(int argc, char *argv[])
 {
-  
+  // Ensures user enters an argument
+  if (argc < 2) {
+      fprintf(stderr, "Usage: %s <grep argument>\n", argv[0]);
+      return 1;
+  }
+
   int pipe1[2]; // Pipe connecting cat ->grep
   int pipe2[2]; // Pipe connecting grep -> sort
 
@@ -26,7 +34,7 @@ int main(int argc, char *argv[])
 
   // creating two pipes and error handling
   if (pipe(pipe1) == -1 || pipe(pipe2) == -1){
-      fprintf(stderr, "Pipes Failed" ); 
+      perror("Pipes Failed"); 
       return 1; 
   }
 
@@ -34,7 +42,7 @@ int main(int argc, char *argv[])
 
   if (pid1 < 0)
   {
-    fprintf(stderr, "Fork error");
+    perror("Fork error");
     return 1;
   }
 
@@ -45,7 +53,7 @@ int main(int argc, char *argv[])
 
     if (pid2 < 0) 
     {
-      fprintf(stderr, "Fork error");
+      perror("Fork error");
       return 1;
     }
 
@@ -54,53 +62,74 @@ int main(int argc, char *argv[])
 
       // grandchild process 2 (sort process)
 
-      // redirect reading from screen input (stdin) to read end of pipe 2
-      dup2(pipe2[0], 0);
+      // Step 1: redirect reading from screen input (stdin) to read end of pipe 2
+      if (dup2(pipe2[0], 0) == -1){
+        perror("dup2 failed to duplicate read end of pipe 2");
+        exit(1);
+      }
+      
+      // Step 2: close original pipe (read end) after duplicating
+      close(pipe2[0]);
         
-      // close unused pipe ends
+      // Step 3 :close unused pipe ends
       close(pipe2[1]);
       close(pipe1[0]);
       close(pipe1[1]);
-      close(pipe2[0]);
 
-      // execute sort
+      // Step 4: execute sort
       execvp("sort", sort_args);
+      perror("execvp sort failed");
+      exit(1);
     }
     else 
     {
-      // Back to child process 1
+      // Back to child process (grep process)
 
-      // read from pipe 1 and write in pipe 2
+      // Step 1: read from pipe 1 and redirect
+      if (dup2(pipe1[0], 0) == -1){
+        perror("dup2 failed to duplicate read end of pipe 1");
+        exit(1);
+      }
+      close(pipe1[0]);
 
-      // redirect reading from stdin to pipe 1
-      dup2(pipe1[0], 0);
+      // Step 2: redirect writing from stdout to pipe2
+      if (dup2(pipe2[1], 1) == -1) {
+        perror("dup2 failed to duplicate write end of pipe 2");
+        exit(1);
+      }
+      close(pipe2[1]);
 
-      // redirect writing from stdout to pipe2
-      dup2(pipe2[1], 1);
-
+      // Step 3: close all other pipes
       close(pipe1[1]);
       close(pipe2[0]);
-      close(pipe1[0]);
-      close(pipe2[1]);
-      // execute grep
+
+      // Step 4: execute grep
       execvp("grep", grep_args);
+      perror("execvp grep failed");
+      exit(1);
     }
   }
   else
   {
     // Back to parent process (CAT process)
 
-    // redirect stdout to write end of pipe 1
-    dup2(pipe1[1], 1);
-
-    // close all pipes
-    close(pipe1[0]);
+    // Step 1: redirect stdout to write end of pipe 1
+    if (dup2(pipe1[1], 1) == -1){
+      perror("dup2 failed to duplicate write end of pipe 1");
+      exit(1);
+    }
     close(pipe1[1]);
+
+    // Step 2: close all unused pipes
+    close(pipe1[0]);
     close(pipe2[0]);
     close(pipe2[1]);
 
-    // execute cat
+    // Step 3: execute cat without wait() for child proceses.
+    // As this is a quick-and-dirty program, the parent process ends.
     execvp("cat", cat_args);
+    perror("execvp cat failed");
+    exit(1);
   }
   return 0;
 }
